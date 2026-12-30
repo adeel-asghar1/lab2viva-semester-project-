@@ -783,7 +783,10 @@ def plan_history_selector(plans: list[dict], current_plan_id: int | None) -> int
         return current_plan_id
 
     plan_options = {
-        plan["id"]: f"Exam {plan['exam_date']} · created {str(plan.get('created_at', ''))[:10]}"
+        plan["id"]: (
+            f"Exam {_format_date(plan.get('exam_date'), fallback='—')} "
+            f"· created {_format_date(plan.get('created_at'), fallback='—')}"
+        )
         for plan in plans
     }
     keys = list(plan_options.keys())

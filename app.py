@@ -103,6 +103,35 @@ def _greeting() -> str:
     return "Good evening"
 
 
+def _format_when(value: object, fmt: str = "%d %b %Y, %H:%M") -> str:
+    """Format an ISO date/datetime string for compact UI labels."""
+    if not value:
+        return ""
+    text = str(value)
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).strftime(fmt)
+    except ValueError:
+        return text[:16]
+
+
+def _pct(value: object) -> str:
+    """Format a stored percentage without noisy trailing zeros (75.0 -> 75%)."""
+    try:
+        return f"{float(value):g}%"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def _day_label(value: object) -> str:
+    """Format a YYYY-MM-DD study day as e.g. 'Thu, 31 Dec 2026'."""
+    try:
+        return datetime.strptime(str(value)[:10], "%Y-%m-%d").strftime(
+            "%a, %d %b %Y"
+        )
+    except ValueError:
+        return str(value)
+
+
 def _flash(kind: str, message: str) -> None:
     """Queue a transient alert shown on the next run of the Documents page."""
     entries = list(st.session_state.get("_flash") or [])
@@ -181,8 +210,11 @@ def dashboard() -> None:
         columns=5,
     )
 
-    # Main grid: Current Study Plan + Upcoming Sessions
-    col_plan, col_sessions = st.columns([2, 3], gap="medium")
+    # Main grid: Current Study Plan + Upcoming Sessions.
+    # The keyed container lets CSS stack both panels when the content area is
+    # too narrow for two readable columns (tablet width with sidebar open).
+    with st.container(key="lv_dash_cols"):
+        col_plan, col_sessions = st.columns([2, 3], gap="medium")
 
     with col_plan:
         with st.container(key="lv_card_plan"):
@@ -853,8 +885,10 @@ def planner_page() -> None:
     for day in sorted(by_date.keys()):
         day_sessions = by_date[day]
         day_total = sum(s["duration_minutes"] for s in day_sessions)
+        day_count = len(day_sessions)
+        session_word = "session" if day_count == 1 else "sessions"
         with st.expander(
-            f"{day} — {len(day_sessions)} session(s), {day_total} min",
+            f"{_day_label(day)} · {day_count} {session_word} · {day_total} min",
             expanded=False,
         ):
             for s in day_sessions:
@@ -1107,19 +1141,38 @@ def practice_tests_page() -> None:
     section_divider()
     section_heading("All Quizzes")
     for qrec in all_quizzes:
-        with st.expander(f"{qrec['title']} ({qrec['generated_at'][:10]})"):
-            st.write(f"Topic: {qrec['topic'] or 'General'}")
-            st.write(f"Status: {qrec['status']}")
-            attempts = quiz.get_attempts(qrec["id"])
+        generated = _format_when(qrec.get("generated_at"), "%d %b %Y")
+        attempts = quiz.get_attempts(qrec["id"])
+        with st.expander(f"{qrec['title']} ({generated})"):
+            meta_parts = [
+                "<span><strong>Topic:</strong> "
+                f"{html.escape(str(qrec.get('topic') or 'General'))}</span>",
+                "<span><strong>Status:</strong> "
+                f"{html.escape(str(qrec['status']))}</span>",
+            ]
             if attempts:
                 best = max(a["score"] for a in attempts)
-                st.write(f"Attempts: {len(attempts)} | Best score: {best}%")
+                meta_parts.append(
+                    f"<span><strong>Attempts:</strong> {len(attempts)}</span>"
+                )
+                meta_parts.append(
+                    "<span><strong>Best score:</strong> "
+                    f"{_pct(best)}</span>"
+                )
+            st.markdown(
+                f'<div class="lv-expander-meta">{"".join(meta_parts)}</div>',
+                unsafe_allow_html=True,
+            )
+            if attempts:
                 for att in attempts:
                     c1, c2, c3 = st.columns([3, 1, 1], vertical_alignment="center")
                     with c1:
-                        st.write(f"Attempt #{att['id']} - {att['attempted_at'][:16]}")
+                        st.markdown(
+                            f"**Attempt #{att['id']}** · "
+                            f"{_format_when(att.get('attempted_at'))}"
+                        )
                     with c2:
-                        st.write(f"{att['score']}%")
+                        st.markdown(f"**{_pct(att.get('score'))}**")
                     with c3:
                         if st.button(
                             "Review",
@@ -1138,7 +1191,7 @@ def practice_tests_page() -> None:
                                 ]
                                 st.rerun()
             else:
-                st.write("No attempts yet.")
+                st.caption("No attempts yet.")
 
 
 # ----------------------------------------------------------------------

@@ -54,7 +54,7 @@ def page_config() -> None:
     st.set_page_config(
         page_title="Lab2Viva",
         layout="wide",
-        initial_sidebar_state="expanded",
+        initial_sidebar_state="auto",
     )
 
 

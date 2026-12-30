@@ -178,7 +178,7 @@ body { margin: 0; }
     background: var(--lv-card) !important;
     border: 1px solid var(--lv-border) !important;
     color: var(--lv-text-body) !important;
-    box-shadow: 0 1px 2px rgba(40, 35, 38, 0.06), 0 2px 6px rgba(40, 35, 38, 0.05);
+    box-shadow: 0 2px 4px rgba(40, 35, 38, 0.08), 0 6px 16px rgba(40, 35, 38, 0.12);
     transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
     z-index: 1000002;
 }
@@ -923,6 +923,22 @@ body { margin: 0; }
 @container (min-width: 380px) {
     .lv-fact-grid--compact { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+/* Stack the plan and session panels when the dashboard content area is
+   narrow (e.g. tablet width with the sidebar open) so neither card is
+   squeezed into unreadable columns. Threshold = container width. */
+[class*="st-key-lv_dash_cols"] { container-type: inline-size; }
+@container (max-width: 660px) {
+    [class*="st-key-lv_dash_cols"] [data-testid="stHorizontalBlock"] {
+        flex-wrap: wrap !important;
+        row-gap: 16px !important;
+    }
+    [class*="st-key-lv_dash_cols"] [data-testid="stColumn"] {
+        flex: 1 1 100% !important;
+        width: 100% !important;
+        min-width: 100% !important;
+        max-width: 100% !important;
+    }
+}
 .lv-fact {
     background: var(--lv-soft);
     border: 1px solid var(--lv-border-light);
@@ -1151,6 +1167,20 @@ body { margin: 0; }
 .lv-quiz-score--mid .lv-quiz-score-val { color: #946A17; }
 .lv-quiz-score--low .lv-quiz-score-val { color: #A23E35; }
 .lv-quiz-frac-val { font-size: 13px; font-weight: 600; color: var(--lv-text-body); font-variant-numeric: tabular-nums; }
+.lv-expander-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 18px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--lv-text-medium);
+    margin: 0 0 10px 0;
+}
+.lv-expander-meta strong {
+    color: var(--lv-text-strong);
+    font-weight: 620;
+}
 
 /* ==================================================================
    11. Documents
@@ -2312,6 +2342,8 @@ textarea::placeholder {
     .lv-doc-main { flex: 1 1 180px; }
     .lv-doc-status { width: 100%; padding-top: 0; flex-wrap: wrap; }
     .lv-quiz-frac { display: none !important; }
+    .lv-quiz-title, .lv-quiz-meta { white-space: normal; overflow: visible; text-overflow: clip; }
+    .lv-quiz-meta { line-height: 1.45; }
     .lv-quiz-row { grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
     .lv-session-item { padding: 9px 10px; gap: 9px; }
     .lv-session-date { width: 38px; height: 42px; }
