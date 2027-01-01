@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from lab2viva.config import get_settings
+from lab2viva.config import QUIZ_MAX_TOKENS, QUIZ_REQUEST_TIMEOUT_SECONDS
 from lab2viva.database import DB_PATH, get_connection, init_db
 from lab2viva.services.document_service import get_chunks, list_documents
 from lab2viva.services.llm_service import LLMError, LLMNotConfiguredError, LLMService
@@ -251,7 +251,11 @@ Return a valid JSON object with a "questions" array. Each question:
 JSON OUTPUT:"""
 
         try:
-            response = self.llm.generate_answer(prompt)
+            response = self.llm.generate_answer(
+                prompt,
+                max_tokens=QUIZ_MAX_TOKENS,
+                timeout=QUIZ_REQUEST_TIMEOUT_SECONDS,
+            )
         except LLMNotConfiguredError:
             raise
         except LLMError as exc:

@@ -16,6 +16,7 @@ from typing import Optional
 
 from openai import APIConnectionError, APIError, APIStatusError, RateLimitError
 
+from lab2viva.config import get_model_extra_body
 from lab2viva.database import DB_PATH, get_connection, init_db
 from lab2viva.services.llm_service import LLMError, LLMNotConfiguredError, LLMService
 from lab2viva.agent.tools import ToolExecutor, ToolRegistry, ToolError, ToolNotFoundError
@@ -184,15 +185,19 @@ Respond naturally. When you use a tool, wait for its result before continuing.
             while model_rounds < MAX_MODEL_ROUNDS:
                 model_rounds += 1
 
-                response = client.chat.completions.create(
-                    model=self.llm.model,
-                    messages=messages,
-                    tools=self.registry.openai_tools(),
-                    tool_choice="auto",
-                    temperature=0.2,
-                    max_tokens=1000,
-                    parallel_tool_calls=False,
-                )
+                request_kwargs = {
+                    "model": self.llm.model,
+                    "messages": messages,
+                    "tools": self.registry.openai_tools(),
+                    "tool_choice": "auto",
+                    "temperature": 0.2,
+                    "max_tokens": 1000,
+                    "parallel_tool_calls": False,
+                }
+                extra_body = get_model_extra_body(self.llm.model)
+                if extra_body:
+                    request_kwargs["extra_body"] = extra_body
+                response = client.chat.completions.create(**request_kwargs)
 
                 choice = response.choices[0]
                 message = choice.message

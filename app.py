@@ -46,11 +46,14 @@ from lab2viva.ui.layout import (
     section_divider,
 )
 from lab2viva.ui.components import (
+    CHAT_INPUT_PLACEHOLDER,
     page_header,
     section_heading,
     metric_card,
     metric_grid,
     empty_state,
+    notice,
+    notice_html,
     status_badge,
     study_session_card,
     study_sessions_list,
@@ -62,22 +65,27 @@ from lab2viva.ui.components import (
     study_plan_panel_html,
     quiz_attempt_card,
     chat_message_card,
+    chat_assistant_header_html,
     chat_welcome_screen,
     agent_activity_card,
+    agent_activity_panel,
     study_plan_overview,
+    planner_empty_overview,
     study_session_card_v2,
+    study_timetable,
     plan_form_card,
     plan_history_selector,
     quiz_generation_form,
+    quiz_workspace_header,
     quiz_question_card,
     quiz_result_summary,
     quiz_question_review_card,
-    topic_performance_card,
-    weak_topic_card,
     progress_overview_card,
     quiz_performance_card,
     quiz_score_history_section,
-    recent_activity_card,
+    study_activity_timeline,
+    topic_performance_panel,
+    weak_topics_panel,
 )
 
 PAGES = [
@@ -329,95 +337,172 @@ def dashboard() -> None:
 
 
 # ----------------------------------------------------------------------
-# Progress page — Visual Redesign 2.0
+# Progress page — Visual Redesign 3.0
 # ----------------------------------------------------------------------
 def progress_page() -> None:
     """Progress page — academic performance analytics dashboard."""
     page_header(
         "Your Progress",
-        "Track your study activity, evaluate your performance, and see how far you've come.",
+        "Track your study activity, evaluate your performance, and understand where to focus next.",
     )
 
     progress = ProgressService(db_path=DB_PATH)
     summary = progress.get_progress_summary()
+    session_stats = summary.get("session_stats", {}) or {}
+    quiz_stats = summary.get("quiz_stats", {}) or {}
+    total_sessions = int(session_stats.get("total_sessions", 0) or 0)
+    completed_total = int(session_stats.get("completed_sessions", 0) or 0)
 
     # Overview metrics
     section_heading("Overview")
     progress_overview_card(summary)
     section_divider()
 
-    # Study activity
-    section_heading("Study Activity")
-    completed = progress.get_completed_sessions()
-    if completed:
-        activities = []
-        for s in completed[:10]:
-            activities.append({
-                "title": s["topic"],
-                "timestamp": s.get("completed_at", ""),
-            })
-        recent_activity_card(activities)
-    else:
-        empty_state(
-            "No completed study sessions yet.",
-            "Complete some study sessions in the Study Planner to see your activity history.",
-        )
+    # Study activity — persisted completed sessions only (pending stays pending)
+    section_heading(
+        "Study Activity",
+        "Your most recently completed study sessions, newest first.",
+    )
+    completed = progress.get_completed_sessions() if completed_total > 0 else []
+    with st.container(key="lv_card_progress_activity"):
+        if total_sessions == 0:
+            empty_state(
+                "No study history yet.",
+                "Create a study plan in the Study Planner to schedule your first study sessions.",
+                icon="calendar-days",
+                inline=True,
+            )
+            if st.button(
+                "Open Study Planner",
+                key="empty_cta_progress_planner_new",
+                icon=MATERIAL["planner"],
+                type="primary",
+            ):
+                st.session_state["_navigate"] = "Study Planner"
+                st.rerun()
+        elif completed_total == 0 or not completed:
+            empty_state(
+                "No completed study sessions yet.",
+                f"{total_sessions} scheduled session(s) are still pending. Mark sessions "
+                "complete in the Study Planner to build your activity timeline.",
+                icon="check-circle",
+                inline=True,
+            )
+            if st.button(
+                "Open Study Planner",
+                key="empty_cta_progress_planner_pending",
+                icon=MATERIAL["planner"],
+                type="primary",
+            ):
+                st.session_state["_navigate"] = "Study Planner"
+                st.rerun()
+        else:
+            study_activity_timeline(completed, total_count=completed_total)
     section_divider()
 
-    # Quiz performance
-    section_heading("Quiz Performance")
-    quiz_performance_card(summary["quiz_stats"])
-    section_divider()
-
-    # Quiz score history chart
-    section_heading("Quiz Score History")
+    # Quiz performance and chronological score history
+    section_heading(
+        "Quiz Performance",
+        "Scores from recorded practice test attempts, with the graded score history.",
+    )
     conn = get_connection(DB_PATH)
     try:
         rows = conn.execute(
             """
-            SELECT attempted_at, score
+            SELECT attempted_at, score, total_questions
             FROM quiz_attempts
-            ORDER BY attempted_at ASC
+            ORDER BY attempted_at ASC, id ASC
             """
         ).fetchall()
         attempts = [dict(row) for row in rows]
     finally:
         conn.close()
+    graded_attempts: list[dict] = []
+    for attempt in attempts:
+        try:
+            graded_total = int(attempt.get("total_questions") or 0)
+        except (TypeError, ValueError):
+            graded_total = 0
+        if graded_total > 0:
+            graded_attempts.append(attempt)
 
-    quiz_score_history_section(attempts)
+    if int(quiz_stats.get("attempt_count", 0) or 0) == 0:
+        with st.container(key="lv_card_progress_quiz_empty"):
+            empty_state(
+                "No quiz attempts yet.",
+                "Generate and submit a practice test in Practice Tests to see your "
+                "quiz performance and topic insights.",
+                icon="quiz",
+                inline=True,
+            )
+            if st.button(
+                "Open Practice Tests",
+                key="empty_cta_progress_quiz",
+                icon=MATERIAL["practice"],
+                type="primary",
+            ):
+                st.session_state["_navigate"] = "Practice Tests"
+                st.rerun()
+    else:
+        quiz_performance_card(quiz_stats)
+        if graded_attempts:
+            quiz_score_history_section(graded_attempts)
+        else:
+            with st.container(key="lv_card_progress_chart_empty"):
+                empty_state(
+                    "No graded quiz attempts yet.",
+                    "Recorded attempts appear here once a practice test is submitted "
+                    "and graded.",
+                    icon="chart",
+                    inline=True,
+                )
     section_divider()
 
     # Topic-wise performance
-    section_heading("Topic-wise Performance")
+    section_heading(
+        "Topic-wise Performance",
+        "Accuracy by topic across graded practice test answers.",
+    )
     performance = progress.get_topic_performance()
     if performance:
-        for topic in performance:
-            topic_performance_card(topic)
+        topic_performance_panel(performance)
     else:
-        empty_state(
-            "No topic performance data yet.",
-            "Take at least two quiz questions per topic to generate "
-            "topic-wise performance insights.",
-            icon="chart",
-        )
+        with st.container(key="lv_card_progress_topics_empty"):
+            empty_state(
+                "No topic performance data yet.",
+                "Topic accuracy appears after you answer at least two graded questions "
+                "in a topic on practice tests.",
+                icon="chart",
+                inline=True,
+            )
     section_divider()
 
-    # Weak topics
-    section_heading("Weak Topics")
-    weak_topics = summary["weak_topics"]
+    # Weak topics — existing below-50% rule with at least two answered questions
+    section_heading(
+        "Weak Topics",
+        "Topics below 50% accuracy across at least two answered questions.",
+    )
+    weak_topics = summary.get("weak_topics", []) or []
     if weak_topics:
-        st.caption(
-            "Topics with accuracy below 50% across at least two answered questions."
-        )
-        for topic in weak_topics:
-            weak_topic_card(topic)
+        weak_topics_panel(weak_topics)
+    elif performance:
+        with st.container(key="lv_card_progress_weak_empty"):
+            empty_state(
+                "No weak topics identified.",
+                "Each topic with at least two answered questions is currently at 50% "
+                "accuracy or above.",
+                icon="target",
+                inline=True,
+            )
     else:
-        empty_state(
-            "No weak topics identified.",
-            "Weak topics appear when you have at least two answered questions "
-            "in a topic with accuracy below 50%.",
-            icon="target",
-        )
+        with st.container(key="lv_card_progress_weak_empty"):
+            empty_state(
+                "No topics classified yet.",
+                "Weak topics require at least two answered questions in a topic. Once "
+                "graded attempts are recorded, topics below 50% accuracy will appear here.",
+                icon="target",
+                inline=True,
+            )
 
 
 # ----------------------------------------------------------------------
@@ -751,155 +836,320 @@ def documents_page() -> None:
 
 
 # ----------------------------------------------------------------------
-# Study Planner page — Visual Redesign 2.0
+# Study Planner page — UI Rebuild 3.0
 # ----------------------------------------------------------------------
 def planner_page() -> None:
     """Study Planner page — AI-generated study schedules from uploaded documents."""
     page_header(
         "Study Planner",
-        "Organize your preparation into a structured study schedule.",
+        "Turn your academic material into a structured preparation schedule.",
     )
 
-    # Check for documents
-    docs = list_documents(db_path=DB_PATH)
-    if not docs:
-        empty_state(
-            "No documents uploaded yet.",
-            "Upload academic documents in the Documents section before generating a study plan.",
-        )
-        if st.button(
-            "Go to documents",
-            key="empty_cta_goto_docs_planner",
-            icon=MATERIAL["documents"],
-            type="primary",
-        ):
-            st.session_state["_navigate"] = "Documents"
-            st.rerun()
-        return
-
     planner = PlannerService(db_path=DB_PATH)
-    if not planner.llm.is_configured:
-        st.warning(
-            "OpenRouter API key is not configured. "
-            "Set OPENROUTER_API_KEY in .env to generate AI-powered study plans."
-        )
+    docs = list_documents(db_path=DB_PATH)
+    all_plans = planner.get_plans()
 
-    # Plan creation form
-    form_result = plan_form_card()
-    if form_result:
-        exam_date = form_result["exam_date"]
-        daily_hours = form_result["daily_hours"]
-        planner_instance = form_result["planner"]
+    plan_id = st.session_state.get("current_plan_id")
+    plan_ids = {plan["id"] for plan in all_plans}
+    if plan_id not in plan_ids:
+        plan_id = all_plans[0]["id"] if all_plans else None
+        st.session_state["current_plan_id"] = plan_id
 
-        if exam_date is None:
-            st.error("Please select an exam date.")
-        elif exam_date <= date.today():
-            st.error("Exam date must be in the future.")
+    flash = st.session_state.pop("_planner_flash", None)
+    if flash:
+        notice(flash.get("kind", "success"), flash.get("title", ""), flash.get("message", ""))
+
+    plan = planner.get_plan(plan_id) if plan_id is not None else None
+    if plan is None:
+        plan_id = None
+        sessions: list[dict] = []
+        stats: dict = {}
+        is_historical = False
+    else:
+        sessions = planner.get_sessions(plan_id)
+        stats = planner.get_completion_stats(plan_id)
+        is_historical = bool(all_plans) and plan_id != all_plans[0]["id"]
+
+    # Balanced workspace: countdown overview on the left, plan creation on the right.
+    with st.container(key="lv_planner_cols"):
+        overview_col, form_col = st.columns([1.04, 0.96], gap="medium")
+
+    with overview_col:
+        if plan is not None:
+            study_plan_overview(plan, stats, sessions, is_historical=is_historical)
         else:
-            try:
-                chunks = planner_instance._get_all_chunks()
-                if not chunks:
+            planner_empty_overview()
+
+    with form_col:
+        if not docs:
+            with st.container(key="lv_card_plan_nodocs"):
+                st.markdown(
+                    '<div class="lv-form-eyebrow">New plan</div>'
+                    '<div class="lv-card-title">Add study material first</div>'
+                    '<p class="lv-card-sub">Study plans are built from your uploaded '
+                    "documents. Add a PDF, DOCX, or TXT file in Documents, then come "
+                    "back to generate a schedule.</p>",
+                    unsafe_allow_html=True,
+                )
+                if st.button(
+                    "Go to documents",
+                    key="empty_cta_goto_docs_planner",
+                    icon=MATERIAL["documents"],
+                    type="primary",
+                ):
+                    st.session_state["_navigate"] = "Documents"
+                    st.rerun()
+        else:
+            if not planner.llm.is_configured:
+                notice(
+                    "warning",
+                    "AI setup required for new plans",
+                    "Add OPENROUTER_API_KEY to .env to generate study plans. "
+                    "Existing plans remain available to view below.",
+                )
+            form_result = plan_form_card()
+            if form_result:
+                exam_date = form_result["exam_date"]
+                daily_hours = form_result["daily_hours"]
+                planner_instance = form_result["planner"]
+
+                if exam_date is None:
+                    st.error("Please select an exam or viva date.")
+                elif exam_date <= date.today():
+                    st.error("Exam date must be in the future.")
+                elif not planner_instance.llm.is_configured:
                     st.error(
-                        "No extracted content found. "
-                        "Upload and process documents first."
+                        "Cannot generate a study plan: OpenRouter API key is not "
+                        "configured. Set OPENROUTER_API_KEY in .env."
                     )
                 else:
-                    with st.spinner("Extracting topics from your documents..."):
-                        topics = planner_instance.extract_topics(chunks)
-                    st.info(f"Identified {len(topics)} topics from your material.")
+                    try:
+                        chunks = planner_instance._get_all_chunks()
+                        if not chunks:
+                            st.error(
+                                "No extracted content found. Upload and process "
+                                "documents first."
+                            )
+                        else:
+                            with st.spinner("Identifying key topics from your documents..."):
+                                topics = planner_instance.extract_topics(chunks)
+                            with st.spinner("Building a day-by-day study schedule..."):
+                                schedule = planner_instance.generate_schedule(
+                                    exam_date, daily_hours, topics
+                                )
+                            try:
+                                new_plan_id = planner_instance.save_plan(
+                                    exam_date, daily_hours, schedule["sessions"]
+                                )
+                            except Exception as db_exc:
+                                st.error(f"Could not save the study plan: {db_exc}")
+                            else:
+                                st.session_state["current_plan_id"] = new_plan_id
+                                st.session_state["_planner_flash"] = {
+                                    "kind": "success",
+                                    "title": "Study plan created",
+                                    "message": (
+                                        f"{schedule['session_count']} sessions scheduled "
+                                        f"across {schedule['available_days']} day(s) from "
+                                        f"{len(topics)} topics. Your countdown and timetable "
+                                        "are ready below."
+                                    ),
+                                }
+                                st.rerun()
+                    except NoChunksError as exc:
+                        st.error(str(exc))
+                    except LLMNotConfiguredError as exc:
+                        st.error(str(exc))
+                    except PlannerError as exc:
+                        st.error(str(exc))
+                    except Exception as exc:
+                        st.error(f"Unexpected error while generating the plan: {exc}")
 
-                    with st.spinner("Building your study schedule..."):
-                        schedule = planner_instance.generate_schedule(
-                            exam_date, daily_hours, topics
-                        )
-
-                    plan_id = planner_instance.save_plan(
-                        exam_date, daily_hours, schedule["sessions"]
-                    )
-                    st.session_state["current_plan_id"] = plan_id
-                    st.success(
-                        f"Study plan created! {schedule['session_count']} sessions "
-                        f"scheduled across {schedule['available_days']} days."
-                    )
-                    st.rerun()
-            except NoChunksError as exc:
-                st.error(str(exc))
-            except LLMNotConfiguredError as exc:
-                st.error(str(exc))
-            except PlannerError as exc:
-                st.error(str(exc))
-            except Exception as exc:
-                st.error(f"Unexpected error: {exc}")
-
-    section_divider()
-
-    # Display current or latest plan
-    plan_id = st.session_state.get("current_plan_id")
-    if plan_id is None:
-        plans = planner.get_plans()
-        if plans:
-            plan_id = plans[0]["id"]
-            st.session_state["current_plan_id"] = plan_id
-
-    if plan_id is None:
-        empty_state(
-            "No study plans generated yet.",
-            "Create your first plan above.",
-        )
-        return
-
-    plan = planner.get_plan(plan_id)
     if plan is None:
-        st.error("Plan not found.")
         return
 
-    sessions = planner.get_sessions(plan_id)
-    stats = planner.get_completion_stats(plan_id)
-
-    # Plan overview section
-    study_plan_overview(plan, stats, sessions)
-
-    # Historical plans
+    # Plan history (read-only selection; never edits or deletes the latest plan).
     all_plans = planner.get_plans()
-    if len(all_plans) > 1:
-        new_plan_id = plan_history_selector(all_plans, plan_id)
-        if new_plan_id != plan_id:
-            st.session_state["current_plan_id"] = new_plan_id
+    if all_plans:
+        selected_plan_id = plan_history_selector(all_plans, plan_id)
+        if selected_plan_id is not None and selected_plan_id != plan_id:
+            st.session_state["current_plan_id"] = selected_plan_id
             st.rerun()
 
     section_divider()
-
-    # Study timetable
-    section_heading("Study Timetable")
+    section_heading(
+        "Study timetable",
+        "Your schedule in chronological order. Open a day to review sessions and mark them complete.",
+    )
     if not sessions:
         empty_state(
             "No sessions scheduled for this plan.",
+            "Regenerate the plan or adjust your daily study hours.",
+            icon="calendar-days",
         )
         return
 
-    # Group by date
-    by_date: dict[str, list[dict]] = {}
-    for s in sessions:
-        by_date.setdefault(s["scheduled_date"], []).append(s)
+    total_sessions = int(stats.get("total_sessions", 0) or 0)
+    completed_sessions = int(stats.get("completed_sessions", 0) or 0)
+    if total_sessions > 0 and completed_sessions >= total_sessions:
+        notice(
+            "success",
+            "All sessions completed",
+            "Every session in this plan has been marked complete. Your progress is saved.",
+        )
+    study_timetable(sessions)
 
-    for day in sorted(by_date.keys()):
-        day_sessions = by_date[day]
-        day_total = sum(s["duration_minutes"] for s in day_sessions)
-        day_count = len(day_sessions)
-        session_word = "session" if day_count == 1 else "sessions"
-        with st.expander(
-            f"{_day_label(day)} · {day_count} {session_word} · {day_total} min",
-            expanded=False,
+
+# ----------------------------------------------------------------------
+# Practice Tests page — Visual Redesign 3.0
+# ----------------------------------------------------------------------
+def _reset_quiz_session_state() -> None:
+    """Clear the active practice test presentation state (no database writes)."""
+    st.session_state["quiz_generated"] = False
+    st.session_state["quiz_id"] = None
+    st.session_state["safe_questions"] = []
+    st.session_state["current_attempt_id"] = None
+    st.session_state["quiz_submitted"] = False
+    st.session_state["quiz_result"] = None
+    st.session_state["quiz_answers"] = {}
+    for key in list(st.session_state.keys()):
+        if str(key).startswith("quiz_q_"):
+            del st.session_state[key]
+
+
+def _collect_attempt_history(quiz: QuizService) -> tuple[list[dict], list[dict]]:
+    """Return (attempts newest first, generated quizzes with no attempts)."""
+    all_quizzes = quiz.get_quizzes()
+    attempts: list[dict] = []
+    unattempted: list[dict] = []
+    for qrec in all_quizzes:
+        quiz_attempts = quiz.get_attempts(qrec["id"])
+        if not quiz_attempts:
+            unattempted.append(qrec)
+            continue
+        for att in quiz_attempts:
+            try:
+                total_questions = int(att.get("total_questions") or 0)
+            except (TypeError, ValueError):
+                total_questions = 0
+            result = (
+                quiz.get_attempt_result(att["id"]) if total_questions > 0 else None
+            )
+            attempts.append(
+                {
+                    **att,
+                    "attempt_id": att["id"],
+                    "title": qrec.get("title") or "Practice test",
+                    "topic": qrec.get("topic"),
+                    "quiz_id": qrec["id"],
+                    "correct_answers": (
+                        result.correct_answers if result is not None else None
+                    ),
+                }
+            )
+    attempts.sort(
+        key=lambda a: (
+            str(a.get("attempted_at") or ""),
+            int(a.get("attempt_id") or 0),
+        ),
+        reverse=True,
+    )
+    return attempts, unattempted
+
+
+def _unattempted_quizzes_html(quizzes: list[dict]) -> str:
+    """Return compact rows for generated tests that have no attempts yet."""
+    rows: list[str] = []
+    for qrec in quizzes:
+        title = html.escape(str(qrec.get("title") or "Practice test"))
+        meta_bits: list[str] = []
+        if qrec.get("topic"):
+            meta_bits.append(html.escape(str(qrec.get("topic"))))
+        generated = _format_when(qrec.get("generated_at"), "%d %b %Y")
+        if generated:
+            meta_bits.append(f"Generated {html.escape(generated)}")
+        meta_bits.append("Not attempted yet")
+        rows.append(
+            '<div class="lv-history-untried-row">'
+            f'<span class="lv-history-untried-title">{title}</span>'
+            f'<span class="lv-history-untried-meta">{" · ".join(meta_bits)}</span>'
+            "</div>"
+        )
+    return (
+        '<div class="lv-history-untried">'
+        '<div class="lv-history-untried-label">Generated tests with no attempts</div>'
+        f'{"".join(rows)}</div>'
+    )
+
+
+def _render_quiz_review(quiz: QuizService, attempt_id: object) -> None:
+    """Render a saved attempt in read-only review, leaving active tests intact."""
+    result = quiz.get_attempt_result(attempt_id) if attempt_id is not None else None
+    if result is None:
+        st.session_state["review_attempt_id"] = None
+        st.session_state["quiz_flash"] = {
+            "kind": "danger",
+            "title": "Attempt unavailable",
+            "message": "That saved attempt could not be loaded. It may have been removed.",
+        }
+        st.rerun()
+        return
+
+    quiz_record = quiz.get_quiz(result.quiz_id) or {
+        "title": "Practice test",
+        "topic": None,
+    }
+    questions = [q.model_dump() for q in quiz.get_safe_questions(result.quiz_id)]
+    question_by_id = {q.get("id"): q for q in questions}
+    number_by_id = {q.get("id"): i for i, q in enumerate(questions, start=1)}
+
+    with st.container(
+        horizontal=True,
+        key="lv_quiz_review_bar",
+        vertical_alignment="center",
+        gap="small",
+    ):
+        st.markdown(
+            notice_html(
+                "info",
+                "Reviewing a saved attempt",
+                "Your current test, answers, and latest results are unchanged.",
+            ),
+            unsafe_allow_html=True,
+        )
+        if st.button(
+            "Close review",
+            key="close_review_top",
+            icon=":material/close:",
+            type="secondary",
         ):
-            for s in day_sessions:
-                study_session_card_v2(s)
+            st.session_state["review_attempt_id"] = None
+            st.rerun()
 
+    quiz_result_summary(result.model_dump(), quiz_record=quiz_record, reviewing=True)
+    section_heading(
+        "Question Review",
+        "Your answer, the correct answer, explanations, and source references for this saved attempt.",
+    )
+    with st.container(key="lv_quiz_review_list"):
+        for idx, qr in enumerate(result.question_results, start=1):
+            qid = qr.get("question_id")
+            quiz_question_review_card(
+                qr,
+                question=question_by_id.get(qid),
+                number=number_by_id.get(qid, idx),
+            )
     section_divider()
+    if st.button(
+        "Back to Practice Tests",
+        key="close_review_bottom",
+        icon=":material/arrow_back:",
+        type="secondary",
+    ):
+        st.session_state["review_attempt_id"] = None
+        st.rerun()
 
 
-# ----------------------------------------------------------------------
-# Practice Tests page — Visual Redesign 2.0
-# ----------------------------------------------------------------------
 def practice_tests_page() -> None:
     """Practice Tests page — generate, take, and review quizzes."""
     page_header(
@@ -907,43 +1157,70 @@ def practice_tests_page() -> None:
         "Evaluate your understanding with questions generated from your academic material.",
     )
 
-    # Check for documents
+    flash = st.session_state.pop("quiz_flash", None)
+    if flash:
+        notice(
+            flash.get("kind", "info"),
+            flash.get("title", ""),
+            flash.get("message", ""),
+        )
+
+    # Documents are required before a test can be generated
     docs = list_documents(db_path=DB_PATH)
     if not docs:
-        empty_state(
-            "No documents uploaded yet.",
-            "Upload academic documents in the Documents section before generating a test.",
-        )
-        if st.button(
-            "Go to documents",
-            key="empty_cta_goto_docs_quiz",
-            icon=MATERIAL["documents"],
-            type="primary",
-        ):
-            st.session_state["_navigate"] = "Documents"
-            st.rerun()
+        with st.container(key="lv_card_quiz_nodocs"):
+            empty_state(
+                "No documents uploaded yet.",
+                "Upload academic documents in the Documents section before generating a practice test.",
+                icon="documents",
+                inline=True,
+            )
+            if st.button(
+                "Go to Documents",
+                key="empty_cta_goto_docs_quiz",
+                icon=MATERIAL["documents"],
+                type="primary",
+            ):
+                st.session_state["_navigate"] = "Documents"
+                st.rerun()
         return
 
     quiz = QuizService(db_path=DB_PATH)
 
-    # LLM availability
-    if not quiz.llm.is_configured:
-        st.warning(
-            "OpenRouter API key is not configured. "
-            "Set OPENROUTER_API_KEY in .env to generate AI-powered quizzes."
-        )
+    # Saved-attempt review (read-only; never overwrites the active test state)
+    review_attempt_id = st.session_state.get("review_attempt_id")
+    if review_attempt_id is not None:
+        _render_quiz_review(quiz, review_attempt_id)
+        return
 
-    # --- Test generation form ---
+    # ------------------------------------------------------------------
+    # Generator or active test workspace
+    # ------------------------------------------------------------------
     if not st.session_state.get("quiz_generated", False):
-        section_heading("Generate Practice Test")
+        section_heading(
+            "Generate a Practice Test",
+            "Build a multiple-choice test from your indexed documents.",
+        )
+        if not quiz.llm.is_configured:
+            notice(
+                "warning",
+                "AI setup required to generate tests",
+                "Add OPENROUTER_API_KEY to .env to generate AI-powered practice tests. "
+                "Saved attempts remain available to review below.",
+            )
         form_result = quiz_generation_form(docs)
-        section_divider()
-
         if form_result:
             if not quiz.llm.is_configured:
-                st.error(
-                    "Cannot generate a test: OpenRouter API key is not configured. "
-                    "Set OPENROUTER_API_KEY in .env."
+                notice(
+                    "danger",
+                    "Cannot generate a test",
+                    "OpenRouter API key is not configured. Set OPENROUTER_API_KEY in .env, then try again.",
+                )
+            elif not (3 <= int(form_result["num_questions"]) <= 10):
+                notice(
+                    "danger",
+                    "Invalid question count",
+                    "Choose between 3 and 10 questions, then generate the test again.",
                 )
             else:
                 try:
@@ -954,257 +1231,376 @@ def practice_tests_page() -> None:
                     )
                     with st.spinner("Generating questions from your documents..."):
                         result = quiz.generate_quiz(request)
-
-                    topic = form_result["topic"]
-                    doc_id = form_result["document_id"]
-                    num_q = form_result["num_questions"]
-
-                    title = (
-                        f"{topic} - {num_q} Questions"
-                        if topic
-                        else f"Practice Test - {num_q} Questions"
-                    )
-                    if doc_id is not None:
-                        title = f"{docs and [d['original_name'] for d in docs if d['id'] == doc_id][0]} - {title}"
-
-                    quiz_id = quiz.save_quiz(
-                        title=title,
-                        document_id=doc_id,
-                        topic=topic,
-                        num_questions=num_q,
-                        questions=result.questions,
-                    )
-
-                    attempt_id = quiz.create_attempt(quiz_id)
-                    safe_questions = quiz.get_safe_questions(quiz_id)
-
-                    st.session_state["quiz_generated"] = True
-                    st.session_state["quiz_id"] = quiz_id
-                    st.session_state["current_attempt_id"] = attempt_id
-                    st.session_state["safe_questions"] = [
-                        q.model_dump() for q in safe_questions
-                    ]
-                    st.session_state["quiz_submitted"] = False
-                    st.session_state["quiz_result"] = None
-                    st.success(
-                        f"Test generated with {len(result.questions)} questions."
-                    )
-                    st.rerun()
+                    if not result.questions:
+                        notice(
+                            "danger",
+                            "No questions were generated",
+                            "The selected material did not produce usable questions. Try another document, topic, or question count.",
+                        )
+                    else:
+                        topic = form_result["topic"]
+                        doc_id = form_result["document_id"]
+                        num_q = form_result["num_questions"]
+                        title = (
+                            f"{topic} - {num_q} Questions"
+                            if topic
+                            else f"Practice Test - {num_q} Questions"
+                        )
+                        if doc_id is not None:
+                            doc_name = next(
+                                (
+                                    d["original_name"]
+                                    for d in docs
+                                    if d["id"] == doc_id
+                                ),
+                                None,
+                            )
+                            if doc_name:
+                                title = f"{doc_name} - {title}"
+                        quiz_id = quiz.save_quiz(
+                            title=title,
+                            document_id=doc_id,
+                            topic=topic,
+                            num_questions=num_q,
+                            questions=result.questions,
+                        )
+                        attempt_id = quiz.create_attempt(quiz_id)
+                        safe_questions = quiz.get_safe_questions(quiz_id)
+                        if not safe_questions:
+                            notice(
+                                "danger",
+                                "No questions are available for this test",
+                                "The test was saved without usable questions. Generate a new test to continue.",
+                            )
+                        else:
+                            _reset_quiz_session_state()
+                            st.session_state["quiz_generated"] = True
+                            st.session_state["quiz_id"] = quiz_id
+                            st.session_state["current_attempt_id"] = attempt_id
+                            st.session_state["safe_questions"] = [
+                                q.model_dump() for q in safe_questions
+                            ]
+                            st.session_state["quiz_submitted"] = False
+                            st.session_state["quiz_result"] = None
+                            st.session_state["quiz_flash"] = {
+                                "kind": "success",
+                                "title": "Practice test ready",
+                                "message": (
+                                    f"{len(result.questions)} questions generated. "
+                                    "Select one answer for each question, then submit "
+                                    "when you are ready."
+                                ),
+                            }
+                            st.rerun()
                 except NoContentError as exc:
-                    st.error(str(exc))
+                    notice("danger", "No content available for this test", str(exc))
                 except LLMNotConfiguredError as exc:
-                    st.error(str(exc))
+                    notice("danger", "AI setup required", str(exc))
                 except QuizError as exc:
-                    st.error(str(exc))
+                    notice("danger", "Test generation failed", str(exc))
                 except Exception as exc:
-                    st.error(f"Unexpected error: {exc}")
+                    notice(
+                        "danger",
+                        "Unexpected error while generating the test",
+                        str(exc),
+                    )
 
-    # --- Test interface / results ---
     if st.session_state.get("quiz_generated", False):
-        quiz_id = st.session_state["quiz_id"]
-        quiz_record = quiz.get_quiz(quiz_id)
-
+        quiz_id = st.session_state.get("quiz_id")
+        quiz_record = quiz.get_quiz(quiz_id) if quiz_id is not None else None
         if quiz_record is None:
-            st.error("Quiz not found.")
-            st.session_state["quiz_generated"] = False
+            _reset_quiz_session_state()
+            st.session_state["quiz_flash"] = {
+                "kind": "danger",
+                "title": "Practice test not found",
+                "message": "That practice test is no longer available. Generate a new test to continue.",
+            }
             st.rerun()
 
-        section_heading(quiz_record["title"])
-        st.caption(
-            f"Topic: {quiz_record['topic'] or 'General'}  |  "
-            f"Questions: {len(st.session_state['safe_questions'])}"
-        )
-        section_divider()
+        safe_questions = st.session_state.get("safe_questions") or []
+        attempt_id = st.session_state.get("current_attempt_id")
 
-        if not st.session_state.get("quiz_submitted", False):
-            # Taking the test
-            section_heading("Answer the Questions")
-            st.caption("Select one answer for each question, then submit.")
-
-            answers: dict[int, str] = {}
-
-            for q in st.session_state["safe_questions"]:
-                quiz_question_card(q, answers, key_prefix="quiz_q")
-
-            section_divider()
-
-            submit = st.button(
-                "Submit test",
-                key="quiz_submit",
-                icon=":material/check:",
-                type="primary",
-            )
-
-            if submit:
-                # Validate all answered
-                missing = [qid for qid, ans in answers.items() if ans is None]
-                if missing:
-                    st.error(
-                        f"Please answer all questions before submitting. "
-                        f"Missing: {len(missing)} question(s)."
+        if not safe_questions:
+            with st.container(key="lv_card_quiz_error"):
+                empty_state(
+                    "No questions are available for this test.",
+                    "Return to the generator and create a new practice test.",
+                    icon="alert",
+                    inline=True,
+                )
+                if st.button(
+                    "Start a New Test",
+                    key="empty_cta_quiz_new_questions",
+                    icon=":material/add:",
+                    type="primary",
+                ):
+                    _reset_quiz_session_state()
+                    st.rerun()
+        elif not st.session_state.get("quiz_submitted", False):
+            if attempt_id is None:
+                with st.container(key="lv_card_quiz_error"):
+                    empty_state(
+                        "This test attempt is no longer available.",
+                        "Your answers can no longer be submitted. Start a new test, or review saved attempts below.",
+                        icon="alert",
+                        inline=True,
                     )
-                else:
-                    submission = QuizSubmission(
-                        attempt_id=st.session_state["current_attempt_id"],
-                        answers=answers,
-                    )
-                    try:
-                        with st.spinner("Grading your test..."):
-                            result = quiz.submit_attempt(
-                                st.session_state["current_attempt_id"],
-                                submission,
-                            )
-                        st.session_state["quiz_submitted"] = True
-                        st.session_state["quiz_result"] = result.model_dump()
+                    if st.button(
+                        "Start a New Test",
+                        key="empty_cta_quiz_new_attempt",
+                        icon=":material/add:",
+                        type="primary",
+                    ):
+                        _reset_quiz_session_state()
                         st.rerun()
-                    except QuizError as exc:
-                        st.error(str(exc))
-                    except Exception as exc:
-                        st.error(f"Grading error: {exc}")
+            else:
+                # Restore persisted selections into the native radio widgets when
+                # they were unmounted (for example while reviewing a saved attempt).
+                saved_answers = st.session_state.get("quiz_answers") or {}
+                for q in safe_questions:
+                    qid = q.get("id")
+                    state_key = f"quiz_q_{qid}"
+                    if state_key not in st.session_state:
+                        saved = saved_answers.get(qid)
+                        if saved in {"A", "B", "C", "D"}:
+                            st.session_state[state_key] = saved
 
+                current: dict = {}
+                for q in safe_questions:
+                    qid = q.get("id")
+                    value = st.session_state.get(f"quiz_q_{qid}")
+                    if value in {"A", "B", "C", "D"}:
+                        current[qid] = value
+                quiz_workspace_header(
+                    quiz_record,
+                    safe_questions,
+                    current,
+                    attempt_id=attempt_id,
+                )
+                section_heading(
+                    "Questions",
+                    "Choose one answer for each question. Your selections are kept while you work.",
+                )
+                total = len(safe_questions)
+                answers: dict = {}
+                for idx, q in enumerate(safe_questions, start=1):
+                    quiz_question_card(
+                        q,
+                        answers,
+                        key_prefix="quiz_q",
+                        number=idx,
+                        total=total,
+                    )
+                st.session_state["quiz_answers"] = {
+                    qid: value
+                    for qid, value in answers.items()
+                    if value in {"A", "B", "C", "D"}
+                }
+
+                valid_options = {"A", "B", "C", "D"}
+                answered = sum(
+                    1
+                    for value in answers.values()
+                    if value in valid_options
+                )
+                unanswered_numbers = [
+                    idx
+                    for idx, q in enumerate(safe_questions, start=1)
+                    if answers.get(q.get("id")) in (None, "")
+                ]
+                invalid_numbers = [
+                    idx
+                    for idx, q in enumerate(safe_questions, start=1)
+                    if answers.get(q.get("id")) not in (None, "")
+                    and answers.get(q.get("id")) not in valid_options
+                ]
+
+                section_divider()
+                with st.container(
+                    horizontal=True,
+                    key="lv_quiz_submit_bar",
+                    vertical_alignment="center",
+                    gap="medium",
+                ):
+                    if unanswered_numbers:
+                        noun = "Question" if len(unanswered_numbers) == 1 else "Questions"
+                        submit_copy = (
+                            '<div class="lv-quiz-submit-copy">'
+                            f"<b>{answered} of {total} answered</b>"
+                            f"<span>Unanswered: {noun} "
+                            f"{', '.join(str(n) for n in unanswered_numbers)}</span>"
+                            "</div>"
+                        )
+                    elif invalid_numbers:
+                        submit_copy = (
+                            '<div class="lv-quiz-submit-copy">'
+                            f"<b>{answered} of {total} answered</b>"
+                            "<span>One selection is invalid — choose an option again.</span>"
+                            "</div>"
+                        )
+                    else:
+                        submit_copy = (
+                            '<div class="lv-quiz-submit-copy">'
+                            f"<b>All {total} questions answered</b>"
+                            "<span>Submit when you are ready to grade this test.</span>"
+                            "</div>"
+                        )
+                    st.markdown(submit_copy, unsafe_allow_html=True)
+                    submit = st.button(
+                        "Submit Test",
+                        key="quiz_submit",
+                        icon=":material/check:",
+                        type="primary",
+                    )
+
+                if submit:
+                    if st.session_state.get("quiz_submitted", False):
+                        # Never grade the same attempt twice.
+                        st.rerun()
+                    elif unanswered_numbers:
+                        listed = ", ".join(
+                            f"Question {n}" for n in unanswered_numbers
+                        )
+                        notice(
+                            "danger",
+                            "Answer every question before submitting",
+                            f"Still unanswered: {listed}. Your selections are kept — "
+                            "answer the remaining question(s) and submit again.",
+                        )
+                    elif invalid_numbers:
+                        listed = ", ".join(
+                            f"Question {n}" for n in invalid_numbers
+                        )
+                        notice(
+                            "danger",
+                            "Invalid answer selection",
+                            f"{listed} did not contain a valid option (A–D). "
+                            "Choose an answer again and resubmit.",
+                        )
+                    else:
+                        submission_answers = {
+                            q.get("id"): answers[q.get("id")]
+                            for q in safe_questions
+                        }
+                        submission = QuizSubmission(
+                            attempt_id=attempt_id,
+                            answers=submission_answers,
+                        )
+                        try:
+                            with st.spinner("Grading your test..."):
+                                result = quiz.submit_attempt(
+                                    attempt_id, submission
+                                )
+                            st.session_state["quiz_submitted"] = True
+                            st.session_state["quiz_result"] = result.model_dump()
+                            st.session_state["quiz_flash"] = {
+                                "kind": "success",
+                                "title": "Test submitted",
+                                "message": (
+                                    f"Graded {result.correct_answers} of "
+                                    f"{result.total_questions} answers correctly "
+                                    f"({_pct(result.score_percentage)})."
+                                ),
+                            }
+                            st.rerun()
+                        except QuizError as exc:
+                            notice("danger", "Could not grade this attempt", str(exc))
+                        except Exception as exc:
+                            notice("danger", "Unexpected grading error", str(exc))
         else:
-            # Show results
             result = st.session_state.get("quiz_result")
             if result is None:
-                st.error("No results available.")
                 st.session_state["quiz_submitted"] = False
                 st.rerun()
-
-            section_heading("Test Results")
-            quiz_result_summary(result)
-
+            quiz_result_summary(result, quiz_record=quiz_record)
+            section_heading(
+                "Question Review",
+                "Every question with your answer, the correct answer, and an explanation when available.",
+            )
+            question_by_id = {q.get("id"): q for q in safe_questions}
+            number_by_id = {
+                q.get("id"): i for i, q in enumerate(safe_questions, start=1)
+            }
+            with st.container(key="lv_quiz_review_list"):
+                for idx, qr in enumerate(
+                    result.get("question_results") or [], start=1
+                ):
+                    qid = qr.get("question_id")
+                    quiz_question_review_card(
+                        qr,
+                        question=question_by_id.get(qid),
+                        number=number_by_id.get(qid, idx),
+                    )
             section_divider()
-            section_heading("Question Review")
-
-            for qr in result["question_results"]:
-                quiz_question_review_card(qr)
-
-            section_divider()
-
-            if st.button(
-                "Take another test",
-                key="take_another_test",
-                icon=":material/arrow_back:",
-                type="secondary",
+            with st.container(
+                horizontal=True,
+                key="lv_quiz_result_actions",
+                vertical_alignment="center",
+                gap="medium",
             ):
-                st.session_state["quiz_generated"] = False
-                st.session_state["quiz_id"] = None
-                st.session_state["safe_questions"] = []
-                st.session_state["current_attempt_id"] = None
-                st.session_state["quiz_submitted"] = False
-                st.session_state["quiz_result"] = None
-                st.rerun()
+                st.markdown(
+                    '<div class="lv-quiz-submit-copy">'
+                    "<b>Attempt saved</b>"
+                    "<span>You can revisit this attempt at any time from the history below.</span>"
+                    "</div>",
+                    unsafe_allow_html=True,
+                )
+                if st.button(
+                    "Take Another Test",
+                    key="take_another_test",
+                    icon=":material/arrow_back:",
+                    type="secondary",
+                ):
+                    _reset_quiz_session_state()
+                    st.rerun()
 
+    # ------------------------------------------------------------------
+    # Saved attempt history (one consolidated, newest-first list)
+    # ------------------------------------------------------------------
     section_divider()
-
-    # --- Previous attempts ---
-    section_heading("Previous Attempts")
-    all_quizzes = quiz.get_quizzes()
-    if not all_quizzes:
-        empty_state(
-            "No previous attempts yet.",
-            "Generate a practice test above and submit your answers to see results here.",
-        )
+    section_heading(
+        "Test History",
+        "Every saved attempt, newest first. Reviewing a saved attempt leaves an active test unchanged.",
+    )
+    attempts_history, unattempted = _collect_attempt_history(quiz)
+    if not attempts_history and not unattempted:
+        with st.container(key="lv_card_quiz_history"):
+            empty_state(
+                "No practice tests yet.",
+                "Generate a practice test above and submit your answers to see your score history here.",
+                icon="history",
+                inline=True,
+            )
         return
 
-    # Recent attempts across every quiz, newest first (cap the list so the
-    # page stays scannable; full history stays available under All Quizzes).
-    recent_attempts: list[dict] = []
-    for qrec in all_quizzes:
-        for att in quiz.get_attempts(qrec["id"]):
-            result = quiz.get_attempt_result(att["id"])
-            recent_attempts.append(
-                {
-                    **att,
-                    "attempt_id": att["id"],
-                    "title": qrec["title"],
-                    "topic": qrec.get("topic"),
-                    "quiz_id": qrec["id"],
-                    "correct_answers": (
-                        result.correct_answers if result is not None else None
-                    ),
-                }
+    with st.container(key="lv_card_quiz_history"):
+        if attempts_history:
+            for att in attempts_history:
+                quiz_attempt_card(att)
+        else:
+            empty_state(
+                "No attempts yet.",
+                "Generated tests will appear here after you submit them for grading.",
+                icon="history",
+                inline=True,
             )
-    recent_attempts.sort(
-        key=lambda a: str(a.get("attempted_at") or ""), reverse=True
-    )
-    if recent_attempts:
-        for att in recent_attempts[:5]:
-            quiz_attempt_card(att)
-        if len(recent_attempts) > 5:
-            st.caption(f"Showing 5 of {len(recent_attempts)} attempts.")
-    else:
-        empty_state(
-            "No previous attempts yet.",
-            "Generate a practice test above and submit your answers to see results here.",
-        )
-    section_divider()
-    section_heading("All Quizzes")
-    for qrec in all_quizzes:
-        generated = _format_when(qrec.get("generated_at"), "%d %b %Y")
-        attempts = quiz.get_attempts(qrec["id"])
-        with st.expander(f"{qrec['title']} ({generated})"):
-            meta_parts = [
-                "<span><strong>Topic:</strong> "
-                f"{html.escape(str(qrec.get('topic') or 'General'))}</span>",
-                "<span><strong>Status:</strong> "
-                f"{html.escape(str(qrec['status']))}</span>",
-            ]
-            if attempts:
-                best = max(a["score"] for a in attempts)
-                meta_parts.append(
-                    f"<span><strong>Attempts:</strong> {len(attempts)}</span>"
-                )
-                meta_parts.append(
-                    "<span><strong>Best score:</strong> "
-                    f"{_pct(best)}</span>"
-                )
+        if unattempted:
             st.markdown(
-                f'<div class="lv-expander-meta">{"".join(meta_parts)}</div>',
-                unsafe_allow_html=True,
+                _unattempted_quizzes_html(unattempted), unsafe_allow_html=True
             )
-            if attempts:
-                for att in attempts:
-                    c1, c2, c3 = st.columns([3, 1, 1], vertical_alignment="center")
-                    with c1:
-                        st.markdown(
-                            f"**Attempt #{att['id']}** · "
-                            f"{_format_when(att.get('attempted_at'))}"
-                        )
-                    with c2:
-                        st.markdown(f"**{_pct(att.get('score'))}**")
-                    with c3:
-                        if st.button(
-                            "Review",
-                            key=f"rowbtn_review_all_{att['id']}",
-                            icon=":material/visibility:",
-                            type="secondary",
-                        ):
-                            attempt_result = quiz.get_attempt_result(att["id"])
-                            if attempt_result:
-                                st.session_state["quiz_generated"] = True
-                                st.session_state["quiz_submitted"] = True
-                                st.session_state["quiz_result"] = attempt_result.model_dump()
-                                st.session_state["quiz_id"] = qrec["id"]
-                                st.session_state["safe_questions"] = [
-                                    q.model_dump() for q in quiz.get_safe_questions(qrec["id"])
-                                ]
-                                st.rerun()
-            else:
-                st.caption("No attempts yet.")
 
 
 # ----------------------------------------------------------------------
-# AI Chat page — Visual Redesign 2.0
+# AI Chat page — UI Rebuild 3.0
 # ----------------------------------------------------------------------
 def chat_page() -> None:
-    """AI Chat page — central agent-powered document Q&A."""
+    """AI Chat page — conversational workspace backed by the Lab2Viva agent."""
     page_header(
         "AI Chat",
-        "Ask the Lab2Viva agent about your documents, study plan, quizzes, and progress.",
+        "Ask about your academic material, plan your preparation, and check your progress.",
     )
 
-    # Initialize conversation ID and agent
+    # Conversation-scoped state (preserved exactly: one conversation per session).
     if "conversation_id" not in st.session_state:
         st.session_state["conversation_id"] = str(uuid.uuid4())
     if "agent" not in st.session_state:
@@ -1216,122 +1612,150 @@ def chat_page() -> None:
         st.session_state["agent_activity"] = []
 
     agent: AgentOrchestrator = st.session_state["agent"]
+    configured = bool(agent.llm.is_configured)
 
-    # Suggested prompt chosen on the welcome screen (processed with the
-    # regular chat input flow below).
+    # Suggested prompt chosen on the welcome screen (processed through the
+    # regular chat submission flow below).
     initial_prompt = st.session_state.pop("_suggested_prompt", None)
 
-    # LLM availability
-    if not agent.llm.is_configured:
-        st.warning(
-            "OpenRouter API key is not configured. "
-            "Set OPENROUTER_API_KEY in .env to use the AI agent."
-        )
-
-    # Display conversation history
     if "messages" not in st.session_state:
         st.session_state["messages"] = agent.get_recent_messages()
-
     messages = st.session_state["messages"]
 
-    # Welcome screen when no messages yet
+    # Compact setup notice instead of an oversized warning banner.
+    chat_notice = st.session_state.pop("_chat_notice", None)
+    if not configured:
+        notice(
+            "warning",
+            "AI setup required",
+            chat_notice
+            or "Add OPENROUTER_API_KEY to your .env file to enable AI answers. "
+            "Suggested prompts and your conversation history remain available.",
+        )
+    elif chat_notice:
+        notice("warning", "Message not sent", chat_notice)
+
+    # Toolbar: conversation meta + clear action (current conversation only).
+    if messages:
+        with st.container(
+            horizontal=True,
+            key="lv_chat_toolbar",
+            vertical_alignment="center",
+        ):
+            st.markdown(
+                '<div class="lv-chat-toolbar-meta">'
+                f'{svg_icon("chat", 15)}<span>Current conversation</span>'
+                f'<span class="lv-chat-count">{len(messages)} '
+                f'message{"s" if len(messages) != 1 else ""}</span>'
+                "</div>",
+                unsafe_allow_html=True,
+            )
+            if st.button(
+                "Clear conversation",
+                key="clear_chat",
+                icon=MATERIAL["delete"],
+                type="secondary",
+            ):
+                agent.clear_conversation()
+                st.session_state["messages"] = []
+                st.session_state["agent_activity"] = []
+                st.session_state["conversation_id"] = str(uuid.uuid4())
+                st.session_state["agent"] = AgentOrchestrator(
+                    db_path=DB_PATH,
+                    conversation_id=st.session_state["conversation_id"],
+                )
+                st.rerun()
+
+    # Conversation thread (welcome screen when there are no messages yet).
     if not messages:
         chat_welcome_screen()
     else:
-        for msg in messages:
-            is_user = msg["role"] == "user"
-            chat_message_card(msg, is_user=is_user)
-            if not is_user and msg.get("sources"):
-                with st.expander("Sources", expanded=False):
-                    for src in msg["sources"]:
-                        citation_card(src)
+        with st.container(key="lv_chat_thread"):
+            for index, msg in enumerate(messages):
+                is_user = msg.get("role") == "user"
+                chat_message_card(msg, is_user=is_user, index=index)
+                if not is_user and msg.get("sources"):
+                    sources = msg.get("sources") or []
+                    with st.container(key=f"lv_chat_sources_{index}"):
+                        with st.expander(
+                            f"Sources · {len(sources)}", expanded=False
+                        ):
+                            for src in sources:
+                                citation_card(src)
+        if st.session_state["agent_activity"]:
+            agent_activity_panel(st.session_state["agent_activity"])
 
-    # Agent activity display
-    if st.session_state["agent_activity"]:
-        st.markdown(
-            '<div class="lv-suggest-label" style="margin-top:10px;">Agent activity</div>',
-            unsafe_allow_html=True,
-        )
-        for entry in st.session_state["agent_activity"]:
-            agent_activity_card(entry)
-
-    # Clear conversation
-    if st.button(
-        "Clear conversation",
-        key="clear_chat",
-        icon=":material/delete:",
-        type="secondary",
-    ):
-        agent.clear_conversation()
-        st.session_state["messages"] = []
-        st.session_state["agent_activity"] = []
-        st.session_state["conversation_id"] = str(uuid.uuid4())
-        st.session_state["agent"] = AgentOrchestrator(
-            db_path=DB_PATH,
-            conversation_id=st.session_state["conversation_id"],
-        )
-        st.rerun()
-
-    # Chat input (typed message or suggested prompt from the welcome screen)
-    prompt = st.chat_input("Ask anything about your studies...") or initial_prompt
+    # Genuine bottom composer (typed message or suggested prompt from welcome).
+    prompt = (
+        st.chat_input(CHAT_INPUT_PLACEHOLDER, submit_mode="disable")
+        or initial_prompt
+    )
 
     if prompt:
-        if not agent.llm.is_configured:
-            st.error(
-                "Cannot use the agent: OpenRouter API key is not configured. "
-                "Set OPENROUTER_API_KEY in .env."
+        if not configured:
+            # No LLM call and nothing persisted without an API key.
+            st.session_state["_chat_notice"] = (
+                "No request was sent. Add OPENROUTER_API_KEY to your .env file, "
+                "then try again."
             )
+            st.rerun()
             return
 
-        # Save user message
-        agent.save_message("user", prompt)
+        # Show the user's turn immediately and clear stale activity.
+        st.session_state["agent_activity"] = []
         st.session_state["messages"].append({"role": "user", "content": prompt})
+        user_index = len(st.session_state["messages"]) - 1
 
-        with st.chat_message("user"):
-            st.write(prompt)
+        with st.container(key="lv_chat_thread_live"):
+            chat_message_card({"content": prompt}, is_user=True, index=user_index)
+            with st.container(key="lv_chat_assistant_live"):
+                st.markdown(chat_assistant_header_html(), unsafe_allow_html=True)
 
-        # Run the agent
-        with st.chat_message("assistant"):
-            with st.spinner("The Lab2Viva agent is working..."):
-                try:
-                    turn = agent.run(prompt)
-                except LLMNotConfiguredError as exc:
-                    st.error(str(exc))
-                    return
-                except OrchestratorError as exc:
-                    st.error(str(exc))
-                    return
-                except Exception as exc:
-                    st.error(f"Agent error: {type(exc).__name__}: {exc}")
-                    return
+                # Only surface activity and sources produced by THIS turn.
+                before_activity = len(agent.executor.activity)
+                before_sources = len(agent.executor.source_map)
 
-            st.write(turn.response)
+                with st.spinner("Reviewing your material and preparing a response..."):
+                    try:
+                        # agent.run() persists both the user message and the reply.
+                        turn = agent.run(prompt)
+                    except LLMNotConfiguredError as exc:
+                        notice("danger", "The assistant could not answer", str(exc))
+                        return
+                    except OrchestratorError as exc:
+                        notice("danger", "The assistant could not answer", str(exc))
+                        return
+                    except Exception as exc:
+                        notice(
+                            "danger",
+                            "The assistant could not answer",
+                            f"{type(exc).__name__}: {exc}",
+                        )
+                        return
 
-            # Build sources from the executor's source_map for display.
-            sources = []
-            for cite_id, src in agent.executor.source_map.items():
-                content = src.get("content", "")
-                sources.append(
-                    {
-                        "label": cite_id,
-                        "filename": src.get("filename", "unknown document"),
-                        "page_number": src.get("page_number"),
-                        "source_location": src.get("source_location"),
-                        "excerpt": content[:200]
-                        + ("..." if len(content) > 200 else ""),
-                    }
-                )
+                new_activity = list(turn.activity[before_activity:])
+                sources = []
+                for cite_id, src in list(agent.executor.source_map.items())[
+                    before_sources:
+                ]:
+                    content = src.get("content", "") or ""
+                    sources.append(
+                        {
+                            "label": cite_id,
+                            "filename": src.get("filename", "unknown document"),
+                            "page_number": src.get("page_number"),
+                            "source_location": src.get("source_location"),
+                            "chunk_index": src.get("chunk_index"),
+                            "excerpt": content[:220]
+                            + ("..." if len(content) > 220 else ""),
+                        }
+                    )
 
-            if sources:
-                with st.expander("Sources", expanded=False):
-                    for src in sources:
-                        citation_card(src)
-
-        # Save assistant message and activity
+        # Persist assistant metadata in session state and refresh once.
         st.session_state["messages"].append(
             {"role": "assistant", "content": turn.response, "sources": sources}
         )
-        st.session_state["agent_activity"] = turn.activity
+        st.session_state["agent_activity"] = new_activity
         st.rerun()
 
 

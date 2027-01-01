@@ -8,7 +8,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from lab2viva.config import QUIZ_MAX_TOKENS, QUIZ_REQUEST_TIMEOUT_SECONDS
 from lab2viva.database import DB_PATH, get_connection, init_db
+from lab2viva.services.llm_service import LLMOutputLimitError
 from lab2viva.schemas import (
     QuizGenerationRequest,
     QuizQuestionDraft,
@@ -190,6 +192,91 @@ def test_generate_quiz_valid(mock_get_chunks, quiz_service, tmp_db):
     assert result.questions[0].question_text == "What is photosynthesis?"
     assert result.questions[0].correct_option == "B"
     assert "S1" in result.questions[0].source_identifiers
+
+
+@patch.object(QuizService, "_get_chunks_for_scope")
+def test_generate_quiz_uses_larger_output_budget(
+    mock_get_chunks, quiz_service, tmp_db
+):
+    """Quiz generation requests the dedicated output budget and timeout."""
+    doc_id = _create_doc_with_chunks(tmp_db, num_chunks=1, filename="bio.pdf")
+    mock_get_chunks.return_value = [
+        {
+            "document_id": doc_id,
+            "chunk_index": 0,
+            "content": "Photosynthesis converts light energy into chemical energy.",
+            "page_number": 1,
+            "source_location": "page 1",
+            "filename": "bio.pdf",
+        },
+    ]
+    quiz_service.llm.api_key = "test-key"
+    mock_response = json.dumps({
+        "questions": [
+            {
+                "question_text": "What does photosynthesis convert?",
+                "option_a": "Light to chemical energy",
+                "option_b": "ATP to DNA",
+                "option_c": "Water to oxygen only",
+                "option_d": "Glucose to protein",
+                "correct_option": "A",
+                "explanation": "Plants convert light energy into chemical energy.",
+                "topic": "Biology",
+                "source_identifiers": ["S1"],
+            }
+        ]
+    })
+
+    with patch.object(
+        quiz_service.llm, "generate_answer", return_value=mock_response
+    ) as mock_generate:
+        request = QuizGenerationRequest(
+            document_id=doc_id, topic=None, num_questions=5
+        )
+        result = quiz_service.generate_quiz(request)
+
+    assert len(result.questions) == 1
+    mock_generate.assert_called_once()
+    kwargs = mock_generate.call_args.kwargs
+    assert QUIZ_MAX_TOKENS == 8192
+    assert kwargs["max_tokens"] == QUIZ_MAX_TOKENS
+    assert kwargs["timeout"] == QUIZ_REQUEST_TIMEOUT_SECONDS
+    assert "reasoning_effort" not in kwargs
+
+
+@patch.object(QuizService, "_get_chunks_for_scope")
+def test_generate_quiz_output_limit_message_reaches_quiz_error(
+    mock_get_chunks, quiz_service, tmp_db
+):
+    """Output-limit failures surface a specific, user-safe QuizError."""
+    doc_id = _create_doc_with_chunks(tmp_db, num_chunks=1, filename="bio.pdf")
+    mock_get_chunks.return_value = [
+        {
+            "document_id": doc_id,
+            "chunk_index": 0,
+            "content": "Some content.",
+            "page_number": 1,
+            "source_location": "page 1",
+            "filename": "bio.pdf",
+        },
+    ]
+    quiz_service.llm.api_key = "test-key"
+    with patch.object(
+        quiz_service.llm,
+        "generate_answer",
+        side_effect=LLMOutputLimitError(
+            "The AI model used its entire output budget on internal reasoning "
+            "and returned no answer."
+        ),
+    ):
+        request = QuizGenerationRequest(
+            document_id=doc_id, topic=None, num_questions=5
+        )
+        with pytest.raises(QuizError) as exc_info:
+            quiz_service.generate_quiz(request)
+
+    assert "Question generation failed" in str(exc_info.value)
+    assert "reasoning" in str(exc_info.value).lower()
 
 
 @patch.object(QuizService, "_get_chunks_for_scope")

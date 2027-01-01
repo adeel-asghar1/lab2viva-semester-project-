@@ -417,6 +417,7 @@ class ToolExecutor:
                 "filename": r.get("filename", "unknown document"),
                 "page_number": r.get("page_number"),
                 "source_location": r.get("source_location", ""),
+                "chunk_index": r.get("chunk_index"),
                 "content": r.get("content", ""),
             }
             formatted.append(

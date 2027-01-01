@@ -8,6 +8,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from lab2viva.config import (
+    PLANNER_MAX_TOKENS,
+    PLANNER_REQUEST_TIMEOUT_SECONDS,
+)
 from lab2viva.database import DB_PATH, get_connection, init_db
 from lab2viva.schemas import TopicSchema, TopicExtractionResult
 from lab2viva.services.planner_service import (
@@ -187,6 +191,41 @@ def test_extract_topics_valid(mock_get_chunks, planner, tmp_db):
     assert topics[0].priority == "high"
     assert topics[0].estimated_duration_minutes == 60
     assert "C1" in topics[0].source_identifiers
+
+
+@patch.object(PlannerService, "_get_all_chunks")
+def test_extract_topics_uses_planner_budget_and_timeout(
+    mock_get_chunks, planner, tmp_db
+):
+    """Topic extraction requests the dedicated planner output budget/timeout."""
+    _create_doc_with_chunks(tmp_db, num_chunks=3)
+    mock_get_chunks.return_value = [
+        {"document_id": 1, "chunk_index": 0, "content": "Cell biology content.",
+         "page_number": 1, "source_location": "page 1", "filename": "bio.pdf"},
+    ]
+    planner.llm.api_key = "test-key"
+
+    mock_response = json.dumps({
+        "topics": [
+            {
+                "name": "Cell Structure",
+                "description": "Mitochondria and organelles",
+                "priority": "high",
+                "estimated_duration_minutes": 60,
+                "source_identifiers": ["C1"],
+            }
+        ]
+    })
+
+    with patch.object(
+        planner.llm, "generate_answer", return_value=mock_response
+    ) as mock_generate:
+        topics = planner.extract_topics(mock_get_chunks.return_value)
+
+    assert len(topics) == 1
+    kwargs = mock_generate.call_args.kwargs
+    assert kwargs["max_tokens"] == PLANNER_MAX_TOKENS == 8192
+    assert kwargs["timeout"] == PLANNER_REQUEST_TIMEOUT_SECONDS == 120.0
 
 
 @patch.object(PlannerService, "_get_all_chunks")
